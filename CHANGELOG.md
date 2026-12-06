@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 — 2026-12-06
+
+- Add a one-click play/pause button in the status bar to start, pause, and resume writing sessions without opening the controls modal.
+- Add a three-state status-bar indicator (active/counting, paused, idle) with distinct icons, dot/ring shapes, and accessible state labels.
+- Pause and resume active writing sessions while keeping the same session ID, counts, and pause state across reloads.
+
 ## 0.2.2 — 2026-11-10
 
 - End active sessions automatically at the 04:00 local writing-day cutoff. Require a manual start for the next day while preserving prior totals and history.
