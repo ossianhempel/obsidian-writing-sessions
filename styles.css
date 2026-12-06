@@ -1,14 +1,78 @@
-.writing-sessions-status {
+.writing-sessions-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.writing-sessions-bar button {
   all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
   cursor: pointer;
   border-radius: var(--radius-s);
-  padding: var(--size-2-1) var(--size-2-2);
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.writing-sessions-bar button:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.writing-sessions-bar button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+.writing-sessions-bar button.writing-sessions-quick-toggle {
+  justify-content: center;
+  width: 22px;
+  color: var(--text-muted);
+}
+.writing-sessions-bar button.writing-sessions-quick-toggle svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.25;
+}
+.writing-sessions-bar[data-session-state='counting'] button.writing-sessions-quick-toggle {
+  color: var(--color-green, var(--interactive-accent));
+}
+.writing-sessions-bar[data-session-state='paused'] button.writing-sessions-quick-toggle {
+  color: var(--color-orange, var(--text-accent));
+}
+.writing-sessions-bar button.writing-sessions-status {
+  gap: 6px;
+  padding: 0 var(--size-2-2);
   font-variant-numeric: tabular-nums;
 }
-.writing-sessions-status:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
-.writing-sessions-status:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.writing-sessions-status.is-goal-reached { color: var(--text-normal); }
-.writing-sessions-celebrate { background: var(--background-modifier-success); }
+.writing-sessions-bar[data-session-state='counting'] button.writing-sessions-status {
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--color-green, var(--interactive-accent)) 14%, transparent);
+}
+.writing-sessions-bar[data-session-state='counting'] button.writing-sessions-status:hover {
+  background: color-mix(in srgb, var(--color-green, var(--interactive-accent)) 22%, transparent);
+}
+.writing-sessions-bar[data-session-state='paused'] button.writing-sessions-status { color: var(--text-muted); }
+.writing-sessions-bar button.writing-sessions-status.is-goal-reached { color: var(--text-normal); }
+.writing-sessions-bar button.writing-sessions-status.writing-sessions-celebrate { background: var(--background-modifier-success); }
+.writing-sessions-indicator {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.writing-sessions-bar[data-session-state='idle'] .writing-sessions-indicator {
+  border: 1.5px solid var(--text-faint);
+  background: transparent;
+}
+.writing-sessions-bar[data-session-state='counting'] .writing-sessions-indicator {
+  background: var(--color-green, var(--interactive-accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-green, var(--interactive-accent)) 28%, transparent);
+}
+.writing-sessions-bar[data-session-state='paused'] .writing-sessions-indicator {
+  border: 1.5px solid var(--color-orange, var(--text-accent));
+  background: transparent;
+}
 .writing-sessions-announcement {
   position: absolute;
   width: 1px;
@@ -18,7 +82,8 @@
   white-space: nowrap;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .writing-sessions-celebrate { animation: writing-sessions-goal 280ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .writing-sessions-bar button.writing-sessions-quick-toggle:active { transform: scale(0.92); }
+  .writing-sessions-bar button.writing-sessions-status.writing-sessions-celebrate { animation: writing-sessions-goal 280ms cubic-bezier(0.23, 1, 0.32, 1); }
 }
 @keyframes writing-sessions-goal {
   0%, 100% { transform: scale(1); }

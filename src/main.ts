@@ -1,12 +1,24 @@
-import { editorInfoField, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, type App } from 'obsidian';
+import { editorInfoField, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, setIcon, Setting, TFile, type App } from 'obsidian';
 import { activeSession, applyCredit, claimGoalCelebration, countingSession, dailyCounts, endExpiredSession, initialData, nextWritingCutoff, parseData, sessionCounts, writingDay, type Data, type Mode } from './model';
 import { trackingExtension } from './tracking';
 import { writeQueue } from './storage';
 import { restoreOwnership, saveDocument } from './ownership';
 
+type SessionState = 'idle' | 'counting' | 'paused';
+
+const SESSION_UI: Record<SessionState, { icon: 'play' | 'pause'; action: string; aria: string; title: string }> = {
+  idle: { icon: 'play', action: 'Start writing session', aria: 'Not counting.', title: 'Not counting' },
+  counting: { icon: 'pause', action: 'Pause writing session', aria: 'Counting.', title: 'Counting active' },
+  paused: { icon: 'play', action: 'Resume writing session', aria: 'Paused.', title: 'Session paused' },
+};
+
 export default class WritingSessions extends Plugin {
   data: Data = initialData();
+  private statusBar!: HTMLElement;
+  private quickAction!: HTMLButtonElement;
+  private quickActionIcon?: 'play' | 'pause';
   private status!: HTMLButtonElement;
+  private statusLabel!: HTMLSpanElement;
   private listeners = new Set<() => void>();
   private controls?: SessionModal;
   private saveFailed = false;
@@ -18,9 +30,15 @@ export default class WritingSessions extends Plugin {
     await writeQueue(this.app).pending;
     try { this.data = parseData(await this.loadData()); }
     catch (error) { new Notice(String(error), 0); throw error; }
-    this.status = this.addStatusBarItem().createEl('button', { cls: 'writing-sessions-status' });
-    this.announcement = this.status.parentElement!.createDiv({ cls: 'writing-sessions-announcement', attr: { role: 'status', 'aria-atomic': 'true' } });
+    this.statusBar = this.addStatusBarItem();
+    this.statusBar.addClass('writing-sessions-bar');
+    this.quickAction = this.statusBar.createEl('button', { cls: 'writing-sessions-quick-toggle', attr: { type: 'button' } });
+    this.status = this.statusBar.createEl('button', { cls: 'writing-sessions-status', attr: { type: 'button' } });
+    this.status.createSpan({ cls: 'writing-sessions-indicator', attr: { 'aria-hidden': 'true' } });
+    this.statusLabel = this.status.createSpan({ cls: 'writing-sessions-label' });
+    this.announcement = this.statusBar.createDiv({ cls: 'writing-sessions-announcement', attr: { role: 'status', 'aria-atomic': 'true' } });
     this.expireSession();
+    this.registerDomEvent(this.quickAction, 'click', () => this.toggleSession());
     this.registerDomEvent(this.status, 'click', () => this.openControls());
     this.addCommand({ id: 'start-session', name: 'Start writing session', checkCallback: checking => {
       this.expireSession();
@@ -119,6 +137,12 @@ export default class WritingSessions extends Plugin {
     session.paused = paused;
     this.changed();
   }
+  toggleSession(): void {
+    this.expireSession();
+    const session = activeSession(this.data);
+    if (session) this.setPaused(!session.paused);
+    else this.startSession();
+  }
   setMode(mode: Mode): void { this.data.mode = mode; this.changed(); }
   setTarget(target: number): void { this.data.target = target; this.changed(); }
   setCelebrateGoal(enabled: boolean): void { this.data.celebrateGoal = enabled; this.changed(); }
@@ -162,13 +186,24 @@ export default class WritingSessions extends Plugin {
   private refresh(): void {
     const mode = this.data.mode;
     const session = activeSession(this.data);
+    const state: SessionState = session ? (session.paused ? 'paused' : 'counting') : 'idle';
+    const ui = SESSION_UI[state];
     const today = dailyCounts(this.data, writingDay(new Date()))[mode];
     const label = mode === 'added' ? 'words added' : 'net words';
     const reached = today >= this.data.target;
+    const text = `${this.celebrating ? 'Daily goal reached! · ' : ''}${session ? `${session.paused ? 'Paused' : 'Session'}: ${sessionCounts(session)[mode]}` : 'Start writing'} · ${reached ? '✓ ' : ''}Today: ${today} / ${this.data.target}${mode === 'net' ? ' net' : ''}${this.saveFailed ? ' · Not saved' : ''}`;
+    this.statusBar.dataset.sessionState = state;
+    if (this.quickActionIcon !== ui.icon) {
+      this.quickActionIcon = ui.icon;
+      setIcon(this.quickAction, ui.icon);
+      this.quickAction.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+    }
+    this.quickAction.setAttribute('aria-label', ui.action);
+    this.quickAction.title = ui.action;
     this.status.toggleClass('is-goal-reached', reached);
-    this.status.setText(`${this.celebrating ? 'Daily goal reached! · ' : ''}${session ? `${session.paused ? 'Paused' : 'Session'}: ${sessionCounts(session)[mode]}` : 'Start writing'} · ${reached ? '✓ ' : ''}Today: ${today} / ${this.data.target}${mode === 'net' ? ' net' : ''}${this.saveFailed ? ' · Not saved' : ''}`);
-    this.status.setAttribute('aria-label', `Writing Sessions. ${reached ? 'Daily goal reached. ' : ''}${label}. ${this.status.textContent}. Open controls and history.`);
-    this.status.title = `${label}. Writing day resets at 04:00. Click for controls and history.`;
+    this.statusLabel.setText(text);
+    this.status.setAttribute('aria-label', `Writing Sessions. ${ui.aria} ${reached ? 'Daily goal reached. ' : ''}${label}. ${text}. Open controls and history.`);
+    this.status.title = `${ui.title} · ${label}. Writing day resets at 04:00. Click for controls and history.`;
     for (const listener of this.listeners) listener();
   }
   private celebrate(): void {
@@ -223,11 +258,7 @@ class SessionModal extends Modal {
     const summary = this.contentEl.createDiv({ cls: 'writing-sessions-summary' });
     const action = new Setting(this.contentEl).setName('Current session');
     action.addButton(button => {
-      button.setCta().onClick(() => {
-        const session = activeSession(this.tracker.data);
-        if (session) this.tracker.setPaused(!session.paused);
-        else this.tracker.startSession();
-      });
+      button.setCta().onClick(() => this.tracker.toggleSession());
       this.subscribe(() => {
         const session = activeSession(this.tracker.data);
         button.setButtonText(session ? session.paused ? 'Resume session' : 'Pause session' : 'Start session');

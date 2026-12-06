@@ -6,9 +6,9 @@ The default daily cue is **100 words**. Keep going when you reach it. There are 
 
 ## How it works
 
-- Start, pause, resume, and end sessions from the status bar or command palette. Assign your own shortcuts in Obsidian's Hotkeys settings.
-- The status bar shows the current session and today's total across sessions.
-- Click it for session controls, a counting-mode switch, daily totals, and session history.
+- Start, pause, and resume in one click with the play/pause button in the status bar, or manage sessions from the modal or command palette. Assign your own shortcuts in Obsidian's Hotkeys settings.
+- The status bar shows an active/paused/idle indicator alongside the current session and today's total across sessions.
+- Click the count text for session controls, a counting-mode switch, daily totals, and session history.
 - Pause keeps the same session and its counts. Manual edits while paused do not count; undo and redo still reverse or restore the original edit’s credit. Resume when you want to count writing again.
 - Sessions, pause state, and progress survive a restart within the same writing day. Every unfinished session, including paused sessions, ends automatically at **04:00 local time**. If Obsidian was closed or asleep, it closes the expired session on return, recording the cutoff as its end time.
 - Writing at 01:00 belongs to the previous day. At 04:00 the daily counter resets; start a new session manually to count more writing. Previous days and sessions stay in history.

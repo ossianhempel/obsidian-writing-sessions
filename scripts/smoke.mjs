@@ -23,7 +23,22 @@ try {
   await page.bringToFront();
   await page.evaluate(() => window.focus());
   page.on('pageerror', error => result.errors.push(String(error)));
+  const statusBar = page.locator('.writing-sessions-bar');
+  const quickToggle = page.locator('.writing-sessions-quick-toggle');
   const status = page.locator('.writing-sessions-status');
+  const indicator = page.locator('.writing-sessions-indicator');
+  await quickToggle.waitFor();
+  await indicator.waitFor();
+  async function expectSessionState(expectedState, expectedQuickLabel) {
+    await page.waitForFunction(({ expectedState, expectedQuickLabel }) => {
+      const bar = document.querySelector('.writing-sessions-bar');
+      const quick = document.querySelector('.writing-sessions-quick-toggle');
+      return bar?.dataset.sessionState === expectedState &&
+        quick?.getAttribute('aria-label') === expectedQuickLabel;
+    }, { expectedState, expectedQuickLabel }, { timeout: 5_000 });
+  }
+  await expectSessionState('idle', 'Start writing session');
+  await statusBar.screenshot({ path: path.join(screenshots, 'status-idle.png') });
   check('Plugin loads in isolated Obsidian');
   async function openNote(file) {
     // A nav click can leave the previous editor visible during async loading.
@@ -113,10 +128,20 @@ try {
   await status.click();
   await page.getByRole('button', { name: 'Start session', exact: true }).click();
   await page.keyboard.press('Escape');
+  await expectSessionState('counting', 'Pause writing session');
   await openNote('Draft.md');
   await editor();
   await page.keyboard.type('One small habit starts with sitting down to write.');
   await counts(9, 9);
+  await statusBar.screenshot({ path: path.join(screenshots, 'status-counting.png') });
+  await quickToggle.click();
+  assert.equal(await page.locator('.writing-sessions-modal').count(), 0);
+  await expectSessionState('paused', 'Resume writing session');
+  await statusBar.screenshot({ path: path.join(screenshots, 'status-paused.png') });
+  await quickToggle.click();
+  assert.equal(await page.locator('.writing-sessions-modal').count(), 0);
+  await expectSessionState('counting', 'Pause writing session');
+  check('Quick status-bar button toggles pause/resume without opening the modal and updates the active indicator');
   await status.click();
   await page.screenshot({ path: path.join(screenshots, 'session-controls.png') });
   await page.keyboard.press('Escape');
@@ -237,6 +262,7 @@ try {
   await page.screenshot({ path: path.join(screenshots, 'writing-counter.png') });
   await page.evaluate(() => app.changeTheme('obsidian'));
   await page.waitForFunction(() => document.body.classList.contains('theme-dark'));
+  await statusBar.screenshot({ path: path.join(screenshots, 'status-counting-dark.png') });
   await status.click();
   await page.screenshot({ path: path.join(screenshots, 'session-dark.png') });
   await page.keyboard.press('Escape');
@@ -340,14 +366,16 @@ try {
   await page.keyboard.type(' After cutoff.');
   await counts(19, 25);
   check('04:00 timer ends a paused session, resets today, and stops counting until manual start');
-  await status.click();
-  await page.getByRole('button', { name: 'Start session', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await expectSessionState('idle', 'Start writing session');
+  await quickToggle.click();
+  assert.equal(await page.locator('.writing-sessions-modal').count(), 0);
+  await expectSessionState('counting', 'Pause writing session');
   await editor();
   await page.keyboard.press(`${mod}+End`);
   await page.keyboard.type(' Fresh session.');
   await counts(21, 27);
   await page.waitForFunction(() => document.querySelector('.writing-sessions-status')?.textContent.includes('Session: 2 · Today: 2 / 10'));
+  check('Quick status-bar button starts a fresh session without opening the modal and activates counting');
   const nextCutoff = await page.evaluate(() => {
     const date = new Date(); date.setDate(date.getDate() + 1); date.setHours(4, 0, 0, 0); return date.getTime();
   });
