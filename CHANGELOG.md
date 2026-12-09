@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 — 2026-12-09
+
+- Sync sessions and word counts between computers with Obsidian Sync. Each computer merges the other's sessions into its own instead of overwriting them, so the daily total adds up writing from both.
+- Keep one active session per computer. Another computer's open session appears in history but never receives local credit or is ended locally.
+- Merge settings by most recent change and keep every celebrated day. An open session from an older version is taken over by the first upgraded computer.
+
 ## 0.2.3 — 2026-12-06
 
 - Add a one-click play/pause button in the status bar to start, pause, and resume writing sessions without opening the controls modal.

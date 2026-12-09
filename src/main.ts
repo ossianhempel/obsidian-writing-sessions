@@ -1,10 +1,11 @@
 import { editorInfoField, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, setIcon, Setting, TFile, type App } from 'obsidian';
-import { activeSession, applyCredit, claimGoalCelebration, countingSession, dailyCounts, endExpiredSession, initialData, nextWritingCutoff, parseData, sessionCounts, writingDay, type Data, type Mode } from './model';
+import { activeSession, applyCredit, claimGoalCelebration, claimOpenSession, countingSession, dailyCounts, endExpiredSession, initialData, mergeData, nextWritingCutoff, parseData, sameShared, sessionCounts, writingDay, type Data, type Mode } from './model';
 import { trackingExtension } from './tracking';
 import { writeQueue } from './storage';
 import { restoreOwnership, saveDocument } from './ownership';
 
 type SessionState = 'idle' | 'counting' | 'paused';
+const DEVICE_KEY = 'writing-sessions-device';
 
 const SESSION_UI: Record<SessionState, { icon: 'play' | 'pause'; action: string; aria: string; title: string }> = {
   idle: { icon: 'play', action: 'Start writing session', aria: 'Not counting.', title: 'Not counting' },
@@ -14,6 +15,11 @@ const SESSION_UI: Record<SessionState, { icon: 'play' | 'pause'; action: string;
 
 export default class WritingSessions extends Plugin {
   data: Data = initialData();
+  // Identifies this computer. Obsidian keeps local storage per computer, so
+  // Sync never copies it, unlike data.json.
+  device!: string;
+  private saveQueued = false;
+  private savedModified?: number;
   private statusBar!: HTMLElement;
   private quickAction!: HTMLButtonElement;
   private quickActionIcon?: 'play' | 'pause';
@@ -30,6 +36,9 @@ export default class WritingSessions extends Plugin {
     await writeQueue(this.app).pending;
     try { this.data = parseData(await this.loadData()); }
     catch (error) { new Notice(String(error), 0); throw error; }
+    const device: unknown = this.app.loadLocalStorage(DEVICE_KEY);
+    this.device = typeof device === 'string' && device ? device : crypto.randomUUID();
+    if (this.device !== device) this.app.saveLocalStorage(DEVICE_KEY, this.device);
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass('writing-sessions-bar');
     this.quickAction = this.statusBar.createEl('button', { cls: 'writing-sessions-quick-toggle', attr: { type: 'button' } });
@@ -37,30 +46,31 @@ export default class WritingSessions extends Plugin {
     this.status.createSpan({ cls: 'writing-sessions-indicator', attr: { 'aria-hidden': 'true' } });
     this.statusLabel = this.status.createSpan({ cls: 'writing-sessions-label' });
     this.announcement = this.statusBar.createDiv({ cls: 'writing-sessions-announcement', attr: { role: 'status', 'aria-atomic': 'true' } });
+    if (claimOpenSession(this.data, this.device)) this.changed();
     this.expireSession();
     this.registerDomEvent(this.quickAction, 'click', () => this.toggleSession());
     this.registerDomEvent(this.status, 'click', () => this.openControls());
     this.addCommand({ id: 'start-session', name: 'Start writing session', checkCallback: checking => {
       this.expireSession();
-      if (activeSession(this.data)) return false;
+      if (this.active()) return false;
       if (!checking) this.startSession();
       return true;
     } });
     this.addCommand({ id: 'end-session', name: 'End writing session', checkCallback: checking => {
       this.expireSession();
-      if (!activeSession(this.data)) return false;
+      if (!this.active()) return false;
       if (!checking) this.endSession();
       return true;
     } });
     this.addCommand({ id: 'pause-session', name: 'Pause writing session', checkCallback: checking => {
       this.expireSession();
-      if (!countingSession(this.data)) return false;
+      if (!countingSession(this.data, this.device)) return false;
       if (!checking) this.setPaused(true);
       return true;
     } });
     this.addCommand({ id: 'resume-session', name: 'Resume writing session', checkCallback: checking => {
       this.expireSession();
-      if (!activeSession(this.data)?.paused) return false;
+      if (!this.active()?.paused) return false;
       if (!checking) this.setPaused(false);
       return true;
     } });
@@ -89,7 +99,7 @@ export default class WritingSessions extends Plugin {
       // Timers may be delayed while the computer sleeps. Expire before deciding
       // whether this editor transaction belongs to an active session.
       this.expireSession();
-      const session = countingSession(this.data);
+      const session = countingSession(this.data, this.device);
       return session ? { sessionId: session.id, day: writingDay(new Date()) } : undefined;
     }, credit => {
       if (!credit.added && !credit.net) return;
@@ -119,33 +129,71 @@ export default class WritingSessions extends Plugin {
 
   startSession(): void {
     this.expireSession();
-    if (activeSession(this.data)) return;
-    this.data.sessions.push({ id: crypto.randomUUID(), startedAt: new Date().toISOString(), endedAt: null, days: {} });
+    if (this.active()) return;
+    this.data.sessions.push({ id: crypto.randomUUID(), startedAt: new Date().toISOString(), endedAt: null, device: this.device, days: {} });
     this.changed();
   }
   endSession(): void {
     this.expireSession();
-    const session = activeSession(this.data);
+    const session = this.active();
     if (!session) return;
     session.endedAt = new Date().toISOString();
     this.changed();
   }
   setPaused(paused: boolean): void {
     this.expireSession();
-    const session = activeSession(this.data);
+    const session = this.active();
     if (!session || !!session.paused === paused) return;
     session.paused = paused;
     this.changed();
   }
   toggleSession(): void {
     this.expireSession();
-    const session = activeSession(this.data);
+    const session = this.active();
     if (session) this.setPaused(!session.paused);
     else this.startSession();
   }
-  setMode(mode: Mode): void { this.data.mode = mode; this.changed(); }
-  setTarget(target: number): void { this.data.target = target; this.changed(); }
-  setCelebrateGoal(enabled: boolean): void { this.data.celebrateGoal = enabled; this.changed(); }
+  active() { return activeSession(this.data, this.device); }
+  setMode(mode: Mode): void { this.data.mode = mode; this.settingsChanged(); }
+  setTarget(target: number): void { this.data.target = target; this.settingsChanged(); }
+  setCelebrateGoal(enabled: boolean): void { this.data.celebrateGoal = enabled; this.settingsChanged(); }
+  private settingsChanged(): void { this.data.settingsChangedAt = new Date().toISOString(); this.changed(); }
+  // Obsidian calls this when data.json changes on disk, such as when Obsidian
+  // Sync brings in another computer's sessions.
+  async onExternalSettingsChange(): Promise<void> {
+    const queue = writeQueue(this.app);
+    queue.pending = queue.pending.then(async () => {
+      const saved = await this.readSaved();
+      if (!saved) return;
+      this.data = mergeData(this.data, saved, this.device);
+      if (!this.expireSession()) {
+        // Write back only what the other computer is missing.
+        if (sameShared(this.data, saved)) this.refresh();
+        else this.changed();
+      }
+    }).catch((error: unknown) => console.error('Writing Sessions: could not merge synced data', error));
+    await queue.pending;
+  }
+  // Obsidian does not always report an external data.json change, so also
+  // compare the file's modified time on focus and every 30 seconds.
+  private async checkSaved(): Promise<void> {
+    const modified = await this.savedFileModified();
+    if (modified === undefined || modified === this.savedModified) return;
+    this.savedModified = modified;
+    await this.onExternalSettingsChange();
+  }
+  private async savedFileModified(): Promise<number | undefined> {
+    try { return (await this.app.vault.adapter.stat(`${this.manifest.dir}/data.json`))?.mtime; }
+    catch { return undefined; }
+  }
+  private async readSaved(): Promise<Data | undefined> {
+    try { return parseData(await this.loadData()); }
+    catch (error) {
+      // A partly synced or damaged file is replaced by this computer's data.
+      console.warn('Writing Sessions: ignoring unreadable saved data', error);
+      return undefined;
+    }
+  }
   openControls(): void {
     this.expireSession();
     this.controls?.close();
@@ -157,11 +205,12 @@ export default class WritingSessions extends Plugin {
     return () => this.listeners.delete(listener);
   }
   private expireSession(): boolean {
-    if (!endExpiredSession(this.data, new Date())) return false;
+    if (!endExpiredSession(this.data, new Date(), this.device)) return false;
     this.changed();
     return true;
   }
   private checkClock(): void {
+    void this.checkSaved();
     if (!this.expireSession()) this.refresh();
     window.clearTimeout(this.cutoffTimer);
     const now = new Date();
@@ -169,12 +218,20 @@ export default class WritingSessions extends Plugin {
   }
   private changed(): void {
     this.refresh();
-    // Snapshot at the mutation boundary; serialize writes so a slower earlier
-    // save can never overwrite a newer session or count.
-    const snapshot: Data = structuredClone(this.data);
+    // Serialize writes so a slower earlier save can never overwrite a newer
+    // session or count. One queued save covers every change made before it runs.
+    if (this.saveQueued) return;
+    this.saveQueued = true;
     const queue = writeQueue(this.app);
     queue.pending = queue.pending.then(async () => {
-      await this.saveData(snapshot);
+      this.saveQueued = false;
+      // Merge first: Sync may have written another computer's sessions after
+      // the last change notice reached this one.
+      const saved = await this.readSaved();
+      if (saved) this.data = mergeData(this.data, saved, this.device);
+      // Copy synchronously after the merge, so totals and ownership describe one state.
+      await this.saveData(structuredClone(this.data));
+      this.savedModified = await this.savedFileModified();
       if (this.saveFailed) { this.saveFailed = false; this.refresh(); }
     }).catch((error: unknown) => {
       if (!this.saveFailed) new Notice('Writing Sessions could not save progress. Check vault permissions and free disk space.', 0);
@@ -185,7 +242,7 @@ export default class WritingSessions extends Plugin {
   }
   private refresh(): void {
     const mode = this.data.mode;
-    const session = activeSession(this.data);
+    const session = this.active();
     const state: SessionState = session ? (session.paused ? 'paused' : 'counting') : 'idle';
     const ui = SESSION_UI[state];
     const today = dailyCounts(this.data, writingDay(new Date()))[mode];
@@ -206,6 +263,7 @@ export default class WritingSessions extends Plugin {
     this.status.title = `${ui.title} · ${label}. Writing day resets at 04:00. Click for controls and history.`;
     for (const listener of this.listeners) listener();
   }
+
   private celebrate(): void {
     this.celebrating = true;
     this.status.addClass('writing-sessions-celebrate');
@@ -260,13 +318,13 @@ class SessionModal extends Modal {
     action.addButton(button => {
       button.setCta().onClick(() => this.tracker.toggleSession());
       this.subscribe(() => {
-        const session = activeSession(this.tracker.data);
+        const session = this.tracker.active();
         button.setButtonText(session ? session.paused ? 'Resume session' : 'Pause session' : 'Start session');
       });
     });
     action.addButton(button => {
       button.onClick(() => this.tracker.endSession());
-      this.subscribe(() => { button.buttonEl.hidden = !activeSession(this.tracker.data); });
+      this.subscribe(() => { button.buttonEl.hidden = !this.tracker.active(); });
       button.setButtonText('End session');
     });
     new Setting(this.contentEl).setName('Show').addDropdown(input => {
@@ -279,7 +337,7 @@ class SessionModal extends Modal {
     const history = this.contentEl.createDiv({ cls: 'writing-sessions-history' });
     this.subscribe(() => {
       const { data } = this.tracker;
-      const session = activeSession(data);
+      const session = this.tracker.active();
       const day = writingDay(new Date());
       summary.empty();
       const today = dailyCounts(data, day)[data.mode];
@@ -301,7 +359,8 @@ class SessionModal extends Modal {
         const row = history.createDiv({ cls: 'writing-sessions-history-row' });
         row.createEl('strong', { text: `${sessionCounts(item)[data.mode]} ${data.mode === 'added' ? 'words added' : 'net words'}` });
         row.createEl('span', { text: new Date(item.startedAt).toLocaleString() });
-        row.createEl('small', { text: item.endedAt ? `Ended ${new Date(item.endedAt).toLocaleString()}` : item.paused ? 'Paused' : 'In progress' });
+        const elsewhere = item.device !== undefined && item.device !== this.tracker.device;
+        row.createEl('small', { text: item.endedAt ? `Ended ${new Date(item.endedAt).toLocaleString()}` : elsewhere ? 'Open on another computer' : item.paused ? 'Paused' : 'In progress' });
       }
     });
   }

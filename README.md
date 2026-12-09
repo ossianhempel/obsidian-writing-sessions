@@ -67,7 +67,7 @@ No network requests, analytics, account, or cloud service. The plugin's `data.js
 
 To follow words through edits and moves, the plugin holds document snapshots and the most recent cut text in memory. Ownership fingerprints use the desktop Node crypto API; this release is desktop-only. Renames performed while the plugin is active update stored paths, including folder renames. Notes renamed while the plugin is closed become baseline on the next start.
 
-History is per vault and currently intended for one desktop writer. Syncing the same plugin data between concurrently active computers is not supported; the most recently synced data file can replace another computer's counts. Back up your vault as usual.
+History is per vault and syncs between computers. With Obsidian Sync, turn on **Installed community plugins** in Sync settings on every computer so `data.json` syncs. When the file changes, the plugin merges the other computer's sessions into its own and writes back anything the other computer is missing, so the daily total includes writing from all of them. Each computer has its own active session, identified by a per-computer id kept in Obsidian's local storage. Another computer's open session shows in history as open there. Word ownership stays per computer: a note last edited elsewhere becomes baseline, and saved totals stay unchanged. Other sync tools work too if they write `data.json` whole; a tool that keeps conflict copies instead of replacing the file leaves those copies unmerged. Back up your vault as usual.
 
 ## License
 
